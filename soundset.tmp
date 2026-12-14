@@ -1,0 +1,133 @@
+const themes=[
+ {name:'街机狂潮',bpm:144,bass:[110,110,165,196,147,147,165,220],win:[523,659,784,1047,1319,1568,2093],wave:'triangle'},
+ {name:'雷霆电音',bpm:162,bass:[82,165,123,165,98,196,147,123],win:[659,988,1319,1175,1568,1976,2637],wave:'square'},
+ {name:'烈焰战鼓',bpm:136,bass:[73,73,110,82,98,110,147,110],win:[294,440,587,659,880,1175,1760],wave:'sawtooth'}
+]
+let theme=0
+try{const saved=Number(localStorage.reefTheme);if(themes[saved])theme=saved}catch{}
+const menu=$('themeMenu')
+function themeLabel(){
+ $('themeSwitch').title='音效主题 · '+themes[theme].name
+ $('themeSwitch').setAttribute('aria-label',$('themeSwitch').title)
+ $('themeNumber').textContent=theme+1
+ Array.from(menu.children).forEach((button,i)=>button.setAttribute('aria-pressed',i===theme))
+}
+themes.forEach(({name,bpm},i)=>{
+ const button=document.createElement('button')
+ button.innerHTML='<span>0'+(i+1)+'　'+name+'</span><small>'+bpm+' BPM</small>'
+ button.onclick=()=>{
+  theme=i;themeLabel();menu.hidden=true
+  try{localStorage.reefTheme=i}catch{}
+  if(!audio)initSound()
+  if(!mute&&audio){
+   beat=0;nextBeat=audio.currentTime;fireSound()
+   activeUntil=audio.currentTime+1.7
+   victory(2,.16);coinPile(2,.36)
+  }
+  note(name+(mute?' · 静音中':''))
+ }
+ menu.append(button)
+})
+themeLabel()
+$('themeSwitch').onclick=()=>{menu.hidden=!menu.hidden}
+document.addEventListener('pointerdown',e=>{if(!e.target.closest('#themeMenu,#themeSwitch'))menu.hidden=true})
+// Build reusable stereo samples from coin impacts, rebounds and a rolling tail.
+const piles=[]
+function buildPile(id){
+ const rate=32000,duration=[1.56,1.38,1.78][id]
+ const buffer=audio.createBuffer(2,Math.ceil(rate*duration),rate)
+ const l=buffer.getChannelData(0),r=buffer.getChannelData(1)
+ const samples=Array.from({length:15},(_,i)=>{
+  const hz=(780+86*i)*[1,1.13,.84][id]
+  const wave=new Float32Array(6400)
+  for(let k=0;k<wave.length;k++){
+   const a=k/rate,p=a*hz*2*pi
+   const metal=sin(p)*.42+sin(2.38*p)*.34+sin(3.77*p)*.21+sin(5.14*p)*.1
+   wave[k]=metal*Math.exp(-a*(28+i))+(rand()-.5)*2.4*Math.exp(-a*520)+sin(p*.26)*.55*Math.exp(-a*135)
+  }
+  return wave
+ })
+ function strike(start,amp,pan,index){
+  const wave=samples[index],offset=Math.floor(start*rate)
+  const left=amp*Math.sqrt(1-pan),right=amp*Math.sqrt(pan)
+  for(let k=0;k<wave.length&&offset+k<l.length;k++){
+   l[offset+k]+=wave[k]*left;r[offset+k]+=wave[k]*right
+  }
+ }
+ for(let j=0;j<155;j++){
+  const p=rand(),time=(.015+.63*p*p+.085*rand())*duration
+  const pan=.06+.88*rand(),amp=(.34+.66*rand())*(1-.48*p),i=Math.floor(rand()*15)
+  strike(time,amp,pan,i)
+  strike(time+.014+rand()*.064,amp*.57,pan,(i+3)%15)
+  strike(time+.09+rand()*.1,amp*.25,pan,(i+7)%15)
+ }
+ for(let i=0;i<4;i++){
+  let at=duration*(.49+.12*rand())
+  for(let k=0;k<18;k++){
+   strike(at,.4*(1-k/19),.15+i*.23,(i*3+k%2)%15)
+   at+=.063*Math.pow(.91,k)
+  }
+ }
+ for(let k=0;k<l.length;k++){
+  const fade=Math.min(1,(l.length-k)/1600)
+  l[k]=Math.tanh(l[k]*.53)*fade;r[k]=Math.tanh(r[k]*.53)*fade
+ }
+ return buffer
+}
+let nextPile=0
+function coinPile(tier,delay=0){
+ if(!audio||mute)return
+ const start=audio.currentTime+delay
+ if(tier<2&&start<nextPile)return
+ nextPile=start+.16
+ const sample=piles[theme]??=buildPile(theme)
+ const layers=tier===4?3:tier>=2?2:1
+ for(let i=0;i<layers;i++){
+  const source=audio.createBufferSource(),gain=audio.createGain()
+  source.buffer=sample
+  source.playbackRate.value=1.06+rand()*.08-i*.14
+  const at=start+i*.33,volume=(.29+.052*tier)/(1+i*.48)
+  gain.gain.setValueAtTime(volume,at)
+  gain.gain.exponentialRampToValueAtTime(.001,at+.99+tier*.53)
+  source.connect(gain).connect(master);source.start(at)
+ }
+}
+function fireSound(){
+ if(!audio||mute)return
+ activeUntil=audio.currentTime+1.15
+ if(theme===0){
+  voice('sine',285,52,.18,.22);voice('lowpass',4600,450,.14,.24);voice('triangle',850,190,.105,.065)
+ }else if(theme===1){
+  voice('triangle',1450,80,.15,.15);voice('square',680,90,.09,.045);voice('bandpass',9600,820,.13,.19)
+ }else{
+  voice('sine',190,37,.31,.32);voice('lowpass',2400,180,.24,.49);voice('triangle',290,65,.16,.125)
+ }
+}
+function rhythm(){
+ if(!audio||mute||audio.currentTime>activeUntil)return
+ const now=audio.currentTime,style=themes[theme]
+ if(nextBeat<now-.15){nextBeat=now;beat=0}
+ while(nextBeat<now+.08){
+  const d=Math.max(0,nextBeat-now),n=style.bass[beat>>1]
+  if(beat%4===0||theme===2&&[3,6,11,14].includes(beat))voice('sine',170,45,.21,.21,d)
+  if(beat%8===4)voice('bandpass',2450,1000,.18,.15,d)
+  if(beat%2)voice('bandpass',9600,6300,.075,.05,d)
+  if(theme===2){
+   if([0,2,6,8,10,12,15].includes(beat))voice('triangle',n*2,n,.24,.17,d)
+   if(beat===0||beat===12)voice('lowpass',3800,180,.36,.24,d)
+  }else if(theme===1){
+   if(beat%4!==0)voice('square',n,n,.11,.041,d)
+   if(beat%2===0)voice('triangle',n*6,n*4,.13,.063,d)
+  }else if(beat%4!==1)voice('triangle',n,n,.16,.088,d)
+  beat=(beat+1)%16;nextBeat+=60/style.bpm/4
+ }
+}
+function victory(tier,offset=0){
+ const style=themes[theme],notes=style.win.slice(0,3+tier)
+ notes.forEach((n,j)=>{
+  const delay=offset+j*12/style.bpm
+  voice('sine',n,n,.34,.092,delay)
+  voice(style.wave,n*2,n*2,.18,.025,delay)
+  if(tier>=3)voice('triangle',n*.5,n*.5,.41,.08,delay)
+ })
+}
